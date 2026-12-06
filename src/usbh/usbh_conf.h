@@ -67,7 +67,7 @@ extern "C"
 #define USBH_MAX_NUM_ENDPOINTS 2U
 
 /*----------   -----------*/
-#define USBH_MAX_NUM_INTERFACES 2U
+#define USBH_MAX_NUM_INTERFACES 8U
 
 /*----------   -----------*/
 #define USBH_MAX_NUM_CONFIGURATION 1U
@@ -79,7 +79,7 @@ extern "C"
 #define USBH_MAX_NUM_SUPPORTED_CLASS 2U
 
 /*----------   -----------*/
-#define USBH_MAX_SIZE_CONFIGURATION 256U
+#define USBH_MAX_SIZE_CONFIGURATION 512U
 
 /*----------   -----------*/
 #define USBH_MAX_DATA_BUFFER 512U

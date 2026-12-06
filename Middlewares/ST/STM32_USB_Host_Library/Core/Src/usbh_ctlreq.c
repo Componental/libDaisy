@@ -134,6 +134,13 @@ USBH_StatusTypeDef USBH_Get_CfgDesc(USBH_HandleTypeDef *phost,
   USBH_StatusTypeDef status;
   uint8_t *pData = phost->device.CfgDesc_Raw;;
 
+  /* Daisy: never read more than the raw buffer holds. A longer descriptor is fetched
+   * truncated (legal for GET_DESCRIPTOR) instead of overflowing into the host handle. */
+  if (length > USBH_MAX_SIZE_CONFIGURATION)
+  {
+    length = USBH_MAX_SIZE_CONFIGURATION;
+  }
+
   if ((status = USBH_GetDescriptor(phost, (USB_REQ_RECIPIENT_DEVICE | USB_REQ_TYPE_STANDARD),
                                    USB_DESC_CONFIGURATION, pData, length)) == USBH_OK)
   {
@@ -380,15 +387,6 @@ static void  USBH_ParseDevDesc(USBH_DevDescTypeDef *dev_desc, uint8_t *buf,
 static void USBH_ParseCfgDesc(USBH_CfgDescTypeDef *cfg_desc, uint8_t *buf,
                               uint16_t length)
 {
-  USBH_InterfaceDescTypeDef    *pif ;
-  USBH_EpDescTypeDef           *pep;
-  USBH_DescHeader_t            *pdesc = (USBH_DescHeader_t *)(void *)buf;
-  uint16_t                     ptr;
-  uint8_t                      if_ix = 0U;
-  uint8_t                      ep_ix = 0U;
-
-  pdesc   = (USBH_DescHeader_t *)(void *)buf;
-
   /* Parse configuration descriptor */
   cfg_desc->bLength             = *(uint8_t *)(buf + 0);
   cfg_desc->bDescriptorType     = *(uint8_t *)(buf + 1);
@@ -401,31 +399,50 @@ static void USBH_ParseCfgDesc(USBH_CfgDescTypeDef *cfg_desc, uint8_t *buf,
 
   if (length > USB_CONFIGURATION_DESC_SIZE)
   {
-    ptr = USB_LEN_CFG_DESC;
-    pif = (USBH_InterfaceDescTypeDef *)0;
+    /* Daisy: walk the descriptors by offset, only within what was actually received (the
+     * fetch may be truncated to USBH_MAX_SIZE_CONFIGURATION), keep at most
+     * USBH_MAX_NUM_ENDPOINTS endpoints per interface, and stop on a malformed descriptor.
+     * The ST version could overrun Ep_Desc[] and loop forever on a zero bLength. */
+    uint16_t end = (cfg_desc->wTotalLength < length) ? cfg_desc->wTotalLength : length;
+    uint16_t off = cfg_desc->bLength;
+    uint8_t  if_ix = 0U;
+    uint8_t  ep_ix = 0U;
+    USBH_InterfaceDescTypeDef *pif = (USBH_InterfaceDescTypeDef *)0;
 
-    while ((if_ix < USBH_MAX_NUM_INTERFACES) && (ptr < cfg_desc->wTotalLength))
+    while ((uint32_t)off + 2U <= end)
     {
-      pdesc = USBH_GetNextDesc((uint8_t *)(void *)pdesc, &ptr);
-      if (pdesc->bDescriptorType   == USB_DESC_TYPE_INTERFACE)
+      uint8_t len  = buf[off];
+      uint8_t type = buf[off + 1U];
+      if ((len < 2U) || ((uint32_t)off + len > end))
       {
-        pif = &cfg_desc->Itf_Desc[if_ix];
-        USBH_ParseInterfaceDesc(pif, (uint8_t *)(void *)pdesc);
+        break;
+      }
 
-        ep_ix = 0U;
-        pep = (USBH_EpDescTypeDef *)0;
-        while ((ep_ix < pif->bNumEndpoints) && (ptr < cfg_desc->wTotalLength))
+      if ((type == USB_DESC_TYPE_INTERFACE) && (len >= USB_INTERFACE_DESC_SIZE))
+      {
+        if (if_ix >= USBH_MAX_NUM_INTERFACES)
         {
-          pdesc = USBH_GetNextDesc((uint8_t *)(void *)pdesc, &ptr);
-          if (pdesc->bDescriptorType   == USB_DESC_TYPE_ENDPOINT)
-          {
-            pep = &cfg_desc->Itf_Desc[if_ix].Ep_Desc[ep_ix];
-            USBH_ParseEPDesc(pep, (uint8_t *)(void *)pdesc);
-            ep_ix++;
-          }
+          break;
+        }
+        pif = &cfg_desc->Itf_Desc[if_ix];
+        USBH_ParseInterfaceDesc(pif, buf + off);
+        if (pif->bNumEndpoints > USBH_MAX_NUM_ENDPOINTS)
+        {
+          pif->bNumEndpoints = USBH_MAX_NUM_ENDPOINTS;
         }
         if_ix++;
+        ep_ix = 0U;
       }
+      else if ((type == USB_DESC_TYPE_ENDPOINT) && (len >= USB_ENDPOINT_DESC_SIZE)
+               && (pif != (USBH_InterfaceDescTypeDef *)0))
+      {
+        if (ep_ix < pif->bNumEndpoints)
+        {
+          USBH_ParseEPDesc(&pif->Ep_Desc[ep_ix], buf + off);
+        }
+        ep_ix++;
+      }
+      off += len;
     }
   }
 }

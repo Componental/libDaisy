@@ -674,12 +674,19 @@ USBH_StatusTypeDef  USBH_Process(USBH_HandleTypeDef *phost)
       {
         phost->pActiveClass = NULL;
 
-        for (idx = 0U; idx < USBH_MAX_NUM_SUPPORTED_CLASS; idx++)
+        /* Daisy: look at every interface, not only the first one. Composite devices
+         * (e.g. MIDI keyboards with a HID or vendor interface first) were rejected. */
+        for (uint8_t itf = 0U; (itf < USBH_MAX_NUM_INTERFACES)
+             && (itf < phost->device.CfgDesc.bNumInterfaces)
+             && (phost->pActiveClass == NULL); itf++)
         {
-          if (phost->pClass[idx]->ClassCode == phost->device.CfgDesc.Itf_Desc[0].bInterfaceClass)
+          for (idx = 0U; idx < phost->ClassNumber; idx++)
           {
-            phost->pActiveClass = phost->pClass[idx];
-            break;
+            if (phost->pClass[idx]->ClassCode == phost->device.CfgDesc.Itf_Desc[itf].bInterfaceClass)
+            {
+              phost->pActiveClass = phost->pClass[idx];
+              break;
+            }
           }
         }
 

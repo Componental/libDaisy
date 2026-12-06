@@ -136,6 +136,25 @@ class USBHostHandle
     /** @brief Returns if the ST Middleware detects a connected device */
     bool IsDeviceConnected();
 
+    /** What the host stack knew about the device the last time enumeration aborted.
+     *  After an abort, the next Process() re-initializes the whole stack (which blocks for
+     *  several hundred ms), so callers may want to stop calling it after a few aborts.
+     */
+    struct AbortInfo
+    {
+        uint32_t count;            /**< aborts since Init() */
+        uint8_t  host_state;       /**< HOST_StateTypeDef it aborted from */
+        uint8_t  enum_state;       /**< ENUM_StateTypeDef at that point */
+        uint16_t vid;              /**< 0 if the device descriptor never arrived */
+        uint16_t pid;
+        uint16_t cfg_total_length; /**< config descriptor wTotalLength */
+        uint8_t  num_interfaces;   /**< bNumInterfaces */
+        uint8_t  itf_class[2];     /**< bInterfaceClass of the first two interfaces */
+    };
+
+    /** @brief Returns the abort count and details of the last abort */
+    const AbortInfo& GetAbortInfo() const;
+
     USBHostHandle() : pimpl_(nullptr) {}
     USBHostHandle(const USBHostHandle& other) = default;
     USBHostHandle& operator=(const USBHostHandle& other) = default;

@@ -44,6 +44,8 @@ class USBHostHandle::Impl
 
     inline Config& GetConfig() { return config_; }
 
+    AbortInfo abort_info_;
+
   private:
     Config config_;
 
@@ -116,8 +118,24 @@ USBHostHandle::Result USBHostHandle::Impl::Process()
     // abort state, re-initialize to try and clear it.
     if(hUsbHostHS.gState == HOST_ABORT_STATE)
         return Reinit();
-    else
-        return ConvertStatus(USBH_Process(&hUsbHostHS));
+
+    uint8_t prev_state = hUsbHostHS.gState;
+    uint8_t prev_enum  = hUsbHostHS.EnumState;
+    Result  res        = ConvertStatus(USBH_Process(&hUsbHostHS));
+    if(hUsbHostHS.gState == HOST_ABORT_STATE)
+    {
+        const USBH_DeviceTypeDef& dev = hUsbHostHS.device;
+        abort_info_.count++;
+        abort_info_.host_state       = prev_state;
+        abort_info_.enum_state       = prev_enum;
+        abort_info_.vid              = dev.DevDesc.idVendor;
+        abort_info_.pid              = dev.DevDesc.idProduct;
+        abort_info_.cfg_total_length = dev.CfgDesc.wTotalLength;
+        abort_info_.num_interfaces   = dev.CfgDesc.bNumInterfaces;
+        abort_info_.itf_class[0]     = dev.CfgDesc.Itf_Desc[0].bInterfaceClass;
+        abort_info_.itf_class[1]     = dev.CfgDesc.Itf_Desc[1].bInterfaceClass;
+    }
+    return res;
 }
 
 USBHostHandle::Result USBHostHandle::Impl::ReEnumerate()
@@ -148,6 +166,7 @@ USBHostHandle::Result USBHostHandle::RegisterClass(USBH_ClassTypeDef* pClass)
 USBHostHandle::Result USBHostHandle::Init(Config& config)
 {
     pimpl_ = &usbh_impl;
+    memset(&pimpl_->abort_info_, 0, sizeof(pimpl_->abort_info_));
     return pimpl_->Init(config);
 }
 
@@ -191,6 +210,12 @@ bool USBHostHandle::IsPortEnabled()
 bool USBHostHandle::IsDeviceConnected()
 {
     return pimpl_->IsDeviceConnected();
+}
+
+const USBHostHandle::AbortInfo& USBHostHandle::GetAbortInfo() const
+{
+    static const AbortInfo none = {};
+    return pimpl_ ? pimpl_->abort_info_ : none;
 }
 
 // Shared USB IRQ Handlers are located in sys/System.cpps
