@@ -15,6 +15,7 @@
 
 #include "usbh_midi.h"
 #include "daisy_core.h"
+#include <string.h>
 
 static MIDI_HandleTypeDef DMA_BUFFER_MEM_SECTION static_midi;
 
@@ -219,32 +220,41 @@ void USBH_MIDI_SetReceiveCallback(USBH_HandleTypeDef *phost, USBH_MIDI_RxCallbac
     hMidi->pUser = pUser;
 }
 
+/* Sends one USB transfer (at most one OUT endpoint packet). Never blocks, so it can be
+ * called from an interrupt.
+ * - The data is copied into the class handle first: it lives in the DMA section, while the
+ *   caller's buffer may be in DTCM (.bss of BOOT_SRAM apps), which the OTG_HS DMA cannot read.
+ * - Returns MIDI_BUSY while the previous transfer is still pending, MIDI_ERROR when there is
+ *   no active MIDI class or len does not fit in one packet. (The previous version looped on
+ *   a URB state it never re-read, which hung for good on any message longer than a packet.)
+ */
 MIDI_ErrorTypeDef USBH_MIDI_Transmit(USBH_HandleTypeDef *phost, uint8_t* data, size_t len)
 {
-    MIDI_HandleTypeDef *hMidi = (MIDI_HandleTypeDef*)phost->pActiveClass->pData;
-    int numUrbs = 0;
-    // This only blocks if data won't fit into one URB
-    while(len)
-    {
-        USBH_URBStateTypeDef txStatus = USBH_LL_GetURBState(phost, hMidi->OutPipe);
-        while(txStatus != USBH_URB_IDLE && txStatus != USBH_URB_DONE)
-        {
-            if(txStatus == USBH_URB_ERROR || txStatus == USBH_URB_STALL)
-            {
-                USBH_ClrFeature(phost, hMidi->OutEp);
-                return MIDI_ERROR;
-            }
-            if(numUrbs == 0)
-                return MIDI_BUSY;
+    if(phost->pActiveClass == NULL || phost->pActiveClass->pData == NULL)
+        return MIDI_ERROR;
 
-            // Give previous URB time to complete
-            USBH_Delay(2);
-        }
-        size_t sz = (len <= hMidi->OutEpSize) ? len : hMidi->OutEpSize;
-        USBH_BulkSendData(phost, data, sz, hMidi->OutPipe, 1);
-        len -= sz;
-        ++numUrbs;
+    MIDI_HandleTypeDef *hMidi = (MIDI_HandleTypeDef*)phost->pActiveClass->pData;
+    if(len == 0)
+        return MIDI_OK;
+    if(len > hMidi->OutEpSize || len > USBH_MIDI_TX_BUF_SIZE)
+        return MIDI_ERROR;
+
+    USBH_URBStateTypeDef txStatus = USBH_LL_GetURBState(phost, hMidi->OutPipe);
+    if(txStatus == USBH_URB_ERROR || txStatus == USBH_URB_STALL)
+    {
+        USBH_ClrFeature(phost, hMidi->OutEp);
+        return MIDI_ERROR;
     }
+    /* The HAL sets a channel's URB state to IDLE when a transfer is submitted, so IDLE means
+     * either "never used" or "in flight": txPending tells them apart. A transfer ends DONE,
+     * or NOTREADY when the device NAKed it and the channel was halted (that packet is lost,
+     * the channel is free again). */
+    if(hMidi->txPending && txStatus == USBH_URB_IDLE)
+        return MIDI_BUSY;
+
+    memcpy(hMidi->txBuffer, data, len);
+    hMidi->txPending = 1U;
+    USBH_BulkSendData(phost, hMidi->txBuffer, (uint16_t)len, hMidi->OutPipe, 1);
     return MIDI_OK;
 }
 
